@@ -155,6 +155,18 @@ class Refill(unittest.TestCase):
             self.assertEqual(r.submit([item("sample",2222),item("other",3333)],True),[])
             api.assert_not_called()
 
+    def test_incomplete_request_still_reserves_a_single_package(self):
+        issue = dict(state="open", title="Needs details", body="### Package name\r\n\r\nsample\r\n\r\n### Use case\r\n")
+        with patch.object(q, "all_issues", return_value={1:issue}), patch.object(q, "get") as api, \
+                patch.object(r, "scope", side_effect=lambda: ({"focal"}, set())):
+            config = r.prepare()
+            self.assertEqual(config["slots"], 9)
+            self.assertEqual(config["excluded"], ["sample"])
+            self.assertEqual(r.submit([item()], True), [])
+            api.assert_not_called()
+        for body in ("### Package name\n../bad", issue["body"]+"### Package name\nsecond"):
+            self.assertIsNone(r.requested_package(dict(body=body)))
+
     def test_delayed_listing_finishes_batch_without_reposting(self):
         items = [item(), item("second",2222), item("third",3333)]
         first,second,third = map(self.posted,items)

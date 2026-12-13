@@ -77,6 +77,14 @@ class QueueState:
     cves: set[str]
 
 
+def requested_package(issue):
+    # Reserve an unambiguous source even if the rest of the form still needs details.
+    parts = re.split(r"^### ([^\n]+)\n", (issue["body"] or "").replace("\r", ""), flags=re.M)
+    names = [value.strip() for key, value in zip(parts[1::2], parts[2::2]) if key == "Package name"]
+    if len(names) == 1 and re.fullmatch(queue.NAME, names[0]):
+        return names[0]
+
+
 def history(own=(), *, visibility_only=False):
     # GitHub's list index may lag a successful issue POST. Retry reads only.
     for delay in (0, 2, 4, 8, 16):
@@ -92,7 +100,7 @@ def history(own=(), *, visibility_only=False):
     else:
         raise RuntimeError("New request still absent from GitHub issue list. Stopped without retrying POST.")
     opened = [item for item in issues.values() if item["state"] != "closed"]
-    packages = {row["package"] for item in opened if (row := queue.fields(item))}
+    packages = {name for item in opened if (name := requested_package(item))}
     cves = {
         cve
         for item in issues.values()
