@@ -53,7 +53,7 @@ def issue(n=1, body=BODY, status="requested"):
 
 class Queue(unittest.TestCase):
     def setUp(self):
-        self.target = dict(version=VERSION, cves=["CVE-2026-53584"],
+        self.target = dict(version=VERSION, binaries=["libgit2-1.1","libgit2-dev"], cves=["CVE-2026-53584"],
                            checked=NOW.isoformat(), commit=SHA, run=45, channel="public")
         self.link = dict(source="libgit2", target=TARGET, commit=SHA, run=45, version=VERSION,
                          body=q.fingerprint(issue()))
@@ -174,3 +174,9 @@ class Queue(unittest.TestCase):
         self.assertIsNone(q.fields(issue(body=BODY.replace("22.04","bookworm"))))
         self.assertIsNone(q.fields(issue(body=BODY.replace("Ubuntu","Debian").replace("22.04","jammy"))))
         self.assertEqual(q.fields(issue(body=BODY.replace("22.04","future")))["target"],"ubuntu-future-amd64")
+
+    def test_only_the_requested_binary_on_this_target_can_be_available(self):
+        for name,expected in [("libgit2-1.1","available"),("libgit2-28","testing")]:
+            item = issue(body=BODY.replace("libgit2",name))
+            self.link["body"] = q.fingerprint(item)
+            self.assertEqual(self.plan(item)[0][0]["status"],expected)

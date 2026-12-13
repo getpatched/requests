@@ -101,7 +101,9 @@ def progress(row, link, catalogue, run, now):
     row.update(source=link["source"], commit=link["commit"], version=link["version"], run=link["run"])
     proof = catalogue.get((link["source"], link["target"]))
     if (not proof or proof["version"] != link["version"] or proof["commit"] != link["commit"]
-            or proof["run"] != link["run"] or not isinstance(proof["cves"], list)
+            or proof["run"] != link["run"] or not isinstance(proof["binaries"], list)
+            or (row["package"] != link["source"] and row["package"] not in proof["binaries"])
+            or not isinstance(proof["cves"], list)
             or not all(isinstance(value, str) and re.fullmatch(CVE, value) for value in proof["cves"])
             or (row["cve"] and row["cve"] not in proof["cves"])):
         return "testing"
