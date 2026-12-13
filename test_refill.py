@@ -105,6 +105,48 @@ class Refill(unittest.TestCase):
         ):
             self.assertEqual(r.history(), {"CVE-2025-1234", "CVE-2026-1234"})
 
+    def test_delayed_listing_finishes_batch_without_reposting(self):
+        items = [item(), item("second",2222), item("third",3333)]
+        first = dict(state="open",title=items[0]["cve"],body="")
+        second = dict(state="open",title=items[1]["cve"],body="")
+        with (
+            patch.object(r, "scope", return_value=({"focal"},set())),
+            patch.object(r.time, "sleep") as pause,
+            patch.object(q,"all_issues",side_effect=[
+                {}, {}, {15:first}, {15:first}, {15:first,16:second}, {15:first,16:second},
+                {15:first,16:second,17:dict(second)},
+            ]),
+            patch.object(q,"get",side_effect=[dict(number=n) for n in (15,16,17)]) as api,
+        ):
+            self.assertEqual(r.submit(items,True),[15,16,17])
+            self.assertEqual(pause.call_count,3)
+            self.assertEqual(api.call_count,3)
+            self.assertEqual(len({call.args[2]["title"] for call in api.call_args_list}),3)
+
+    def test_lag_or_intervening_requests_never_replay_a_post(self):
+        with patch.object(r.time,"sleep") as pause:
+            with patch.object(q,"all_issues",return_value={}):
+                with self.assertRaises(RuntimeError):
+                    r.history([15])
+                self.assertEqual(pause.call_count,4)
+            with patch.object(q,"all_issues",side_effect=[{}, {16:dict(state="open")}]) as reads:
+                self.assertIsNone(r.history([15]))
+                self.assertEqual(reads.call_count,2)
+            with patch.object(q,"all_issues",return_value={15:dict(state="closed")}):
+                self.assertIsNone(r.history([15]))
+
+    def test_final_visibility_waits_even_if_someone_else_arrives(self):
+        other = {42: dict(state="open")}
+        with (
+            patch.object(r.time, "sleep") as pause,
+            patch.object(r, "scope", return_value=({"focal"}, set())),
+            patch.object(q, "get", return_value=dict(number=15)) as api,
+            patch.object(q, "all_issues", side_effect=[{}, other, other, {**other, 15: dict(state="open")}]),
+        ):
+            self.assertEqual(r.submit([item(), item("second",2222)], True), [15])
+            api.assert_called_once()
+            pause.assert_called_once_with(2)
+
     def test_preview_and_race(self):
         items = [item(), item("second", 2222), item("third", 3333)]
         with (
@@ -115,7 +157,7 @@ class Refill(unittest.TestCase):
                 self.assertEqual(r.submit(items), [])
                 api.assert_not_called()
             own = dict(state="open", title=items[0]["cve"], body="")
-            with patch.object(q, "all_issues", side_effect=[{}, {15: own, 16: dict(own)}]):
+            with patch.object(q, "all_issues", side_effect=[{}, {15: own, 16: dict(own)}, {15: own, 16: dict(own)}]):
                 self.assertEqual(r.submit(items, True), [15])
                 api.assert_called_once()
                 _, method, payload = api.call_args.args
