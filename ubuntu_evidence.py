@@ -390,9 +390,10 @@ def applies(base, patch, cache):
             or ".." in path.split("/")
             or re.search(
                 r"(?:^|[/_.+-])(?:vendors?|vendored|vendoring|(?:third|3rd)[_-]?party|"
-                r"external|bundled|deps|node_modules|git|debian|arm(?:64|hf|el|v[0-9a-z]+)?|"
+                r"extern(?:al)?s?|bundled|deps|node_modules|git|debian|arm(?:64|hf|el|v[0-9a-z]+)?|"
                 r"aarch64|mips[0-9a-z]*|riscv[0-9]*|s390x?|powerpc[0-9a-z]*|ppc[0-9a-z]*|"
-                r"sparc[0-9]*|loongarch[0-9]*|ia64|i[3-6]86|darwin|win32|macos|windows|android)"
+                r"sparc[0-9]*|loong(?:arch)?[0-9]*|ia64|i?[3-6]86|darwin|win32|macos|windows|android|"
+                r"freebsd|netbsd|openbsd|dragonfly|solaris|aix|illumos|plan9|ios|wasm|wasip1)"
                 r"(?:$|[/_.+-])",
                 path,
                 re.IGNORECASE,
@@ -403,7 +404,31 @@ def applies(base, patch, cache):
         ):
             return
         if not any(
-            (root / path).is_file() and not re.search(r"(^|/)(test|tests|doc|docs)(/|$)", path)
+            (root / path).is_file()
+            and Path(path).suffix.lower()
+            in {
+                ".c",
+                ".cc",
+                ".cpp",
+                ".cxx",
+                ".h",
+                ".hpp",
+                ".py",
+                ".pm",
+                ".pl",
+                ".rb",
+                ".rs",
+                ".java",
+                ".go",
+                ".php",
+                ".js",
+                ".ts",
+            }
+            and not re.search(
+                r"(^|[./_+-])(tests?|testing|testdata|docs?|examples?|benchmarks?|fixtures?|specs?|fuzz|samples?|demos?)([./_+-]|$)",
+                path,
+                re.IGNORECASE,
+            )
             for path in paths
         ):
             return

@@ -270,6 +270,7 @@ class Refill(unittest.TestCase):
                 "_vendored",
                 "vendored-lib",
                 "third_party_code",
+                "extern/zlib",
                 "arm64",
                 "aarch64",
                 "riscv64",
@@ -278,6 +279,20 @@ class Refill(unittest.TestCase):
                 filename = f"src/{component}/foo.c"
                 diff = f"--- a/{filename}\n+++ b/{filename}\n@@ -1 +1 @@\n-before\n+after\n".encode()
                 self.assertEqual(bool(u.applies({}, diff, Path(work))), component in {"core", "amd64"})
+            for filename in (
+                "src/parser_freebsd.go",
+                "src/parser_linux_386.go",
+                "src/parser_test.go",
+                "README.md",
+                "tests/foo.c",
+                "src/parser_linux_amd64.go",
+            ):
+                candidate = (
+                    f"--- a/{filename}\n+++ b/{filename}\n@@ -1 +1 @@\n-before\n+after\n".encode()
+                )
+                self.assertEqual(
+                    bool(u.applies({}, candidate, Path(work))), filename == "src/parser_linux_amd64.go"
+                )
             filename = "src/core/foo.c"
             with self.assertRaises(subprocess.CalledProcessError):
                 u.applies(
