@@ -14,8 +14,8 @@ from urllib.request import Request, HTTPRedirectHandler, build_opener
 REPO = "getpatched/requests"
 API = "https://api.github.com/repos/"
 LABELS = json.loads(Path("labels.json").read_text())
-ALIASES = {"ubuntu": {"20.04": "focal", "22.04": "jammy", "24.04": "noble", "26.04": "resolute"},
-           "debian": {"11": "bullseye", "12": "bookworm", "13": "trixie"}}
+ALIASES = {"ubuntu": {"16.04": "xenial", "18.04": "bionic", "20.04": "focal", "22.04": "jammy", "24.04": "noble", "26.04": "resolute"},
+           "debian": {"9": "stretch", "10": "buster", "11": "bullseye", "12": "bookworm", "13": "trixie"}}
 NAME = r"[a-z0-9][a-z0-9.+-]{1,63}"
 SHA = r"[0-9a-f]{40}"
 CVE = r"CVE-[0-9]{4}-[0-9]{4,16}"
@@ -248,9 +248,9 @@ def sync():
             if add:
                 get(endpoint + "/labels", "POST", {"labels": sorted(add)})
         except HTTPError as error:
-            if error.code not in (404, 410):
+            if error.code not in (301, 302, 303, 307, 308, 404, 410):
                 raise
-            print(f"::warning::Issue or label disappeared on #{number}. Retrying next sync.")
+            print(f"::warning::Issue or label moved or disappeared on #{number}. Retrying next sync.")
             rows = [r for r in rows if r["number"] != number]
     visible = {r["number"] for r in rows}
     for row in rows:

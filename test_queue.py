@@ -88,6 +88,12 @@ class Queue(unittest.TestCase):
             self.assertIn("needs details", changes[1][1])
 
     def test_duplicate_suggestions_include_target_and_cve(self):
+        for distro, releases in q.ALIASES.items():
+            body = BODY.replace("Ubuntu",distro)
+            for version, name in releases.items():
+                rows, _ = self.plan(issue(1,body.replace("22.04",version)), issue(2,body.replace("22.04",name)))
+                self.assertEqual(rows[1]["related"],[1])
+
         rows, changes = self.plan(issue(), issue(2,BODY.replace("22.04","jammy")),
                                   issue(3,BODY.replace("53584","53585")), issue(4,BODY.replace("amd64","arm64")))
         self.assertEqual([r["related"] for r in rows], [[2],[1],[],[]])
@@ -150,8 +156,9 @@ class Queue(unittest.TestCase):
     def test_removed_issue_cannot_block_unrelated_rows(self):
         gone = issue(1,status="available")
         other = issue(2,body=BODY.replace("libgit2","libxml2"))
-        for code in (404,410,403):
+        for code in (301,302,303,307,308,404,410,403):
             error = q.HTTPError("https://api.github.com",code,"failed",{},None)
+            self.addCleanup(error.close)
             with patch.object(q,"all_issues",return_value={1:gone,2:other}), patch.object(q,"get",side_effect=[gone,error]), \
                     patch.object(Path,"read_text",return_value="{}"), patch.object(Path,"mkdir"), patch.object(Path,"write_text") as write:
                 if code == 403:
