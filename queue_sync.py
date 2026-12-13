@@ -1,5 +1,6 @@
 """Publish a minimal, public view of community issues. No package or release writes."""
 import hashlib
+from http.client import HTTPException
 import json
 import os
 import re
@@ -56,6 +57,8 @@ def fields(issue):
             or not re.fullmatch(r"[a-z0-9]{2,16}", arch)
             or (cve or types[0] == "patch") and not re.fullmatch(CVE, cve)
             or values.get("Use case", "") in ("", "_No response_")):
+        return None
+    if any(release in names.values() for system, names in ALIASES.items() if system != distro):
         return None
     target = f"{distro}-{ALIASES[distro].get(release, release)}-{arch}"
     return dict(package=package, target=target, cve=cve, kind=types[0])
@@ -185,12 +188,12 @@ def sync():
         try:
             data = get("https://getpatched.dev/api/community-evidence")
             catalogue = {(r["source"], r["target"]): r for r in data["releases"]}
-        except (OSError, KeyError, TypeError, ValueError):
+        except (OSError, HTTPException, KeyError, TypeError, ValueError):
             print("::warning::Release evidence unavailable. Withholding release statuses.")
         for run in run_ids:
             try:
                 runs[run] = get(f"{API}getpatched/platform/actions/runs/{run}")
-            except (OSError, ValueError):
+            except (OSError, HTTPException, ValueError):
                 print(f"::warning::Verification run {run} unavailable")
     now = datetime.now(timezone.utc)
     rows, changes = plan(issues.values(), links, catalogue, runs, now)

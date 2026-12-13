@@ -159,3 +159,18 @@ class Queue(unittest.TestCase):
                 else:
                     q.sync()
                     self.assertEqual([r["number"] for r in json.loads(write.call_args.args[0])["requests"]],[2])
+
+    def test_interrupted_evidence_keeps_unrelated_requests(self):
+        from http.client import IncompleteRead
+        items = {1:issue(),2:issue(2,body=BODY.replace("libgit2","libxml2"))}
+        for responses in ([IncompleteRead(b""),RUN],[{"releases":[]},IncompleteRead(b"")]):
+            expected = "testing" if responses[-1] is RUN else "in progress"
+            with patch.object(q,"all_issues",return_value=items), patch.object(q,"get",side_effect=[*responses,items[1],[],[]]), \
+                    patch.object(Path,"read_text",return_value=json.dumps(self.links)), patch.object(Path,"mkdir"), patch.object(Path,"write_text") as write:
+                q.sync()
+                self.assertEqual([r["status"] for r in json.loads(write.call_args.args[0])["requests"]],[expected,"requested"])
+
+    def test_codename_belongs_to_distro(self):
+        self.assertIsNone(q.fields(issue(body=BODY.replace("22.04","bookworm"))))
+        self.assertIsNone(q.fields(issue(body=BODY.replace("Ubuntu","Debian").replace("22.04","jammy"))))
+        self.assertEqual(q.fields(issue(body=BODY.replace("22.04","future")))["target"],"ubuntu-future-amd64")
