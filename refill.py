@@ -241,6 +241,8 @@ def submit(items, write=False):
             result = queue.get(REPOSITORY + "/issues", "POST", body)
             created.append(result["number"])
             print("Opened request", result["number"])
+    if created:
+        history(created)  # Allow the final issue to become visible before the feed sync.
     return created
 
 

@@ -112,11 +112,14 @@ class Refill(unittest.TestCase):
         with (
             patch.object(r, "scope", return_value=({"focal"},set())),
             patch.object(r.time, "sleep") as pause,
-            patch.object(q,"all_issues",side_effect=[{},{},{15:first},{15:first},{15:first,16:second}]),
+            patch.object(q,"all_issues",side_effect=[
+                {}, {}, {15:first}, {15:first}, {15:first,16:second}, {15:first,16:second},
+                {15:first,16:second,17:dict(second)},
+            ]),
             patch.object(q,"get",side_effect=[dict(number=n) for n in (15,16,17)]) as api,
         ):
             self.assertEqual(r.submit(items,True),[15,16,17])
-            self.assertEqual(pause.call_count,2)
+            self.assertEqual(pause.call_count,3)
             self.assertEqual(api.call_count,3)
             self.assertEqual(len({call.args[2]["title"] for call in api.call_args_list}),3)
 
@@ -142,7 +145,7 @@ class Refill(unittest.TestCase):
                 self.assertEqual(r.submit(items), [])
                 api.assert_not_called()
             own = dict(state="open", title=items[0]["cve"], body="")
-            with patch.object(q, "all_issues", side_effect=[{}, {15: own, 16: dict(own)}]):
+            with patch.object(q, "all_issues", side_effect=[{}, {15: own, 16: dict(own)}, {15: own, 16: dict(own)}]):
                 self.assertEqual(r.submit(items, True), [15])
                 api.assert_called_once()
                 _, method, payload = api.call_args.args
