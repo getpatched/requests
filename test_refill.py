@@ -89,32 +89,93 @@ class Refill(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read(**invalid)
 
-    def test_no_open_issue_even_if_unparseable(self):
-        with (
-            patch.object(q, "all_issues", return_value={1: dict(state="open")}),
-            patch.object(r, "scope") as scope,
-        ):
-            self.assertIsNone(r.prepare())
-            scope.assert_not_called()
+    @staticmethod
+    def issues(count):
+        return {n: dict(state="open",title="Community request",body=None,labels=[]) for n in range(count)}
 
-    def test_closed_advisories_stay_closed(self):
-        with patch.object(
-            q,
-            "all_issues",
-            return_value={1: dict(state="closed", title="CVE-2025-1234", body="cve-2026-1234")},
-        ):
-            self.assertEqual(r.history(), {"CVE-2025-1234", "CVE-2026-1234"})
+    @staticmethod
+    def posted(candidate):
+        body = r.payload(candidate,datetime.now(timezone.utc))
+        return dict(state="open",title=body["title"],body=body["body"],
+                    labels=[dict(name=label) for label in body["labels"]])
+
+    def test_hourly_shortfall_ignores_prs_and_closed_issues(self):
+        workflow = Path(".github/workflows/refill.yml").read_text()
+        self.assertIn('cron: "13 * * * *"',workflow)
+        self.assertIn("default: false",workflow)
+        for count in (0,1,7,9,10,12):
+            rows = [dict(record,number=n) for n,record in self.issues(count).items()]
+            rows.extend([dict(pull_request={},number=91,state="open"),
+                         dict(number=92,state="closed",title="CVE-2025-1234",body="cve-2026-1234")])
+            with patch.object(q,"get",return_value=rows), patch.object(r,"scope",return_value=({"focal"},set())) as scope:
+                config = r.prepare()
+                if count >= 10:
+                    self.assertIsNone(config)
+                    scope.assert_not_called()
+                else:
+                    self.assertEqual(config["slots"],10-count)
+                    self.assertEqual(config["skipped"],["CVE-2025-1234","CVE-2026-1234"])
+
+    def test_scan_respects_shortfall(self):
+        with patch.object(u,"fetch") as fetch, patch.object(u,"leads",return_value=[dict(suite="focal",fixes=[])]), \
+                patch.object(u,"update"),patch.object(u,"ranked",return_value=([],{})), \
+                patch.object(u,"select",return_value=[]) as select:
+            r.scan(dict(slots=0))
+            fetch.assert_not_called()
+            for slots in (1,9,10):
+                r.scan(dict(slots=slots,suites=["focal"],excluded=[],skipped=[]))
+                self.assertEqual(select.call_args.args[3],slots)
+
+    def test_fill_only_needed_slots_and_repeat_safely(self):
+        candidates = [item(f"pkg{i}",3000+i) for i in range(10)]
+        for count in (0,1,7,9,10,12):
+            issues = self.issues(count)
+            def post(url,method,body):
+                self.assertEqual((url,method),(r.REPOSITORY+"/issues","POST"))
+                number = len(issues)+1
+                issues[number] = dict(state="open",title=body["title"],body=body["body"],
+                                      labels=[dict(name=label) for label in body["labels"]])
+                return dict(number=number)
+            with patch.object(q,"all_issues",return_value=issues), patch.object(q,"get",side_effect=post) as api, \
+                    patch.object(r,"scope",return_value=({"focal"},set())):
+                self.assertEqual(len(r.submit(candidates, True)),max(0,10-count))
+                self.assertEqual(r.submit(candidates, True),[])
+                self.assertEqual(api.call_count,max(0,10-count))
+                self.assertEqual(len(issues),max(count,10))
+                self.assertIsNone(r.prepare())
+
+    def test_open_packages_and_prior_cves_excluded_even_after_changes(self):
+        existing = self.posted(item())
+        issues = {1:existing,2:dict(state="closed",title="CVE-2026-3333",body=None)}
+        with patch.object(q,"all_issues",return_value=issues), patch.object(q,"get") as api, \
+                patch.object(r,"scope",side_effect=lambda:({"focal"},set())):
+            config = r.prepare()
+            self.assertEqual(config["excluded"],["sample"])
+            self.assertEqual(config["slots"],9)
+            self.assertEqual(r.submit([item("sample",2222),item("other",3333)],True),[])
+            api.assert_not_called()
+
+    def test_incomplete_request_still_reserves_a_single_package(self):
+        issue = dict(state="open", title="Needs details", body="### Package name\r\n\r\nsample\r\n\r\n### Use case\r\n")
+        with patch.object(q, "all_issues", return_value={1:issue}), patch.object(q, "get") as api, \
+                patch.object(r, "scope", side_effect=lambda: ({"focal"}, set())):
+            config = r.prepare()
+            self.assertEqual(config["slots"], 9)
+            self.assertEqual(config["excluded"], ["sample"])
+            self.assertEqual(r.submit([item()], True), [])
+            api.assert_not_called()
+        for body in ("### Package name\n../bad", issue["body"]+"### Package name\nsecond"):
+            self.assertIsNone(r.requested_package(dict(body=body)))
 
     def test_delayed_listing_finishes_batch_without_reposting(self):
         items = [item(), item("second",2222), item("third",3333)]
-        first = dict(state="open",title=items[0]["cve"],body="")
-        second = dict(state="open",title=items[1]["cve"],body="")
+        first,second,third = map(self.posted,items)
         with (
             patch.object(r, "scope", return_value=({"focal"},set())),
             patch.object(r.time, "sleep") as pause,
             patch.object(q,"all_issues",side_effect=[
                 {}, {}, {15:first}, {15:first}, {15:first,16:second}, {15:first,16:second},
-                {15:first,16:second,17:dict(second)},
+                {15:first,16:second,17:third},
             ]),
             patch.object(q,"get",side_effect=[dict(number=n) for n in (15,16,17)]) as api,
         ):
@@ -123,29 +184,28 @@ class Refill(unittest.TestCase):
             self.assertEqual(api.call_count,3)
             self.assertEqual(len({call.args[2]["title"] for call in api.call_args_list}),3)
 
-    def test_lag_or_intervening_requests_never_replay_a_post(self):
+    def test_lag_or_closure_never_replay_a_post(self):
         with patch.object(r.time,"sleep") as pause:
             with patch.object(q,"all_issues",return_value={}):
                 with self.assertRaises(RuntimeError):
                     r.history([15])
                 self.assertEqual(pause.call_count,4)
-            with patch.object(q,"all_issues",side_effect=[{}, {16:dict(state="open")}]) as reads:
-                self.assertIsNone(r.history([15]))
-                self.assertEqual(reads.call_count,2)
             with patch.object(q,"all_issues",return_value={15:dict(state="closed")}):
                 self.assertIsNone(r.history([15]))
 
-    def test_final_visibility_waits_even_if_someone_else_arrives(self):
-        other = {42: dict(state="open")}
+    def test_community_arrival_fills_last_slot_while_waiting_for_own_post(self):
+        start = self.issues(8)
+        other = self.issues(9)
+        full = {**other,15:self.posted(item())}
         with (
             patch.object(r.time, "sleep") as pause,
             patch.object(r, "scope", return_value=({"focal"}, set())),
             patch.object(q, "get", return_value=dict(number=15)) as api,
-            patch.object(q, "all_issues", side_effect=[{}, other, other, {**other, 15: dict(state="open")}]),
+            patch.object(q, "all_issues", side_effect=[start, other, full, other, full]),
         ):
             self.assertEqual(r.submit([item(), item("second",2222)], True), [15])
             api.assert_called_once()
-            pause.assert_called_once_with(2)
+            self.assertEqual(pause.call_count,2)
 
     def test_preview_and_race(self):
         items = [item(), item("second", 2222), item("third", 3333)]
@@ -153,32 +213,23 @@ class Refill(unittest.TestCase):
             patch.object(r, "scope", return_value=({"focal"}, set())),
             patch.object(q, "get", return_value=dict(number=15)) as api,
         ):
-            with patch.object(q, "all_issues", return_value={}):
+            with patch.object(q, "all_issues", return_value=self.issues(9)):
                 self.assertEqual(r.submit(items), [])
                 api.assert_not_called()
-            own = dict(state="open", title=items[0]["cve"], body="")
-            with patch.object(q, "all_issues", side_effect=[{}, {15: own, 16: dict(own)}, {15: own, 16: dict(own)}]):
+            full = {**self.issues(9),15:self.posted(items[0])}
+            with patch.object(q, "all_issues", side_effect=[self.issues(8),full,full]):
                 self.assertEqual(r.submit(items, True), [15])
                 api.assert_called_once()
                 _, method, payload = api.call_args.args
                 self.assertEqual(method, "POST")
-                row = q.fields(
-                    dict(body=payload["body"], labels=[dict(name=n) for n in payload["labels"]])
-                )
-                self.assertEqual(
-                    row,
-                    dict(
-                        package="sample", target="ubuntu-focal-amd64", cve=items[0]["cve"], kind="patch"
-                    ),
-                )
+                row = q.fields(dict(body=payload["body"], labels=[dict(name=n) for n in payload["labels"]]))
+                self.assertEqual(row,dict(package="sample",target="ubuntu-focal-amd64",cve=items[0]["cve"],kind="patch"))
 
     def test_no_duplicates_supported_or_disabled(self):
         items = [item(), item("second", 2222), item("third", 3333)]
         with (
-            patch.object(
-                r, "scope", side_effect=[({"focal"}, {"sample"}), (set(), set()), ({"focal"}, set())]
-            ),
-            patch.object(r, "history", return_value={"CVE-2026-3333"}),
+            patch.object(r, "scope", side_effect=[({"focal"}, {"sample"}), (set(), set()), ({"focal"}, set())]),
+            patch.object(r, "history", return_value=r.QueueState(10,set(),{"CVE-2026-3333"})),
             patch.object(q, "get") as api,
         ):
             self.assertEqual(r.submit(items, True), [])
@@ -201,7 +252,7 @@ class Refill(unittest.TestCase):
             with self.assertRaises(ValueError):
                 r.submit([item(), dict(item("second", 2222), **change)], True)
         with self.assertRaises(ValueError):
-            r.submit([item()] * 4, True)
+            r.submit([item(f"pkg{i}",2000+i) for i in range(11)], True)
         with self.assertRaises(ValueError):
             r.submit([item(), item("second")], True)
 
@@ -384,6 +435,20 @@ class Refill(unittest.TestCase):
                     {}, diff.replace(b"ppc64el", b"core").replace(b"-before", b"-unknown"), Path(work)
                 )
 
+    def test_search_can_continue_past_one_hundred_and_return_partial_results(self):
+        ranks = [(9, 9, 10, "2026-12-01", f"CVE-2026-{5000+i}", f"pkg{i}", "focal", "jammy", "2")
+                 for i in range(103)]
+        records = {row[5]: dict(version="1") for row in ranks}
+        packages = dict(focal=records, jammy=records)
+        asset = ("source", "url", 1, "a")
+        with (
+            patch.object(u, "patch_from", side_effect=[None]*100 + [(b"diff", "patch", asset)]*3),
+            patch.object(u, "applies", return_value=asset),
+            patch.object(u.time, "monotonic", side_effect=[0]*102 + [10]),
+        ):
+            result = u.select(ranks, packages, None, 10, deadline=10)
+        self.assertEqual([x["source"] for x in result], ["pkg100", "pkg101"])
+
     def test_clean_application_and_unique_bounded_batch(self):
         ranks = [
             (9, 9, 10, "2026-12-01", "CVE-2026-" + str(1234 + i), name, "focal", "jammy", "2")
@@ -395,6 +460,6 @@ class Refill(unittest.TestCase):
             patch.object(u, "patch_from", return_value=(b"a", "patch", f)),
             patch.object(u, "applies", side_effect=[None, f, f, f]) as apply,
         ):
-            result = u.select(ranks, dict(focal=records, jammy=records), None)
+            result = u.select(ranks, dict(focal=records, jammy=records), None, 3)
             self.assertEqual([x["source"] for x in result], ["sample", "second", "third"])
             self.assertEqual(apply.call_count, 4)

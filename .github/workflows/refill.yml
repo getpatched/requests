@@ -1,11 +1,11 @@
-name: Refill empty request queue
+name: Maintain ten open requests
 on:
   schedule:
-    - cron: "13 15 * * *"
+    - cron: "13 * * * *"
   workflow_dispatch:
     inputs:
       create:
-        description: Open up to three verified backport requests if the queue is empty
+        description: Fill available slots up to ten open requests with verified proposals
         type: boolean
         default: false
 
@@ -47,7 +47,7 @@ jobs:
     needs: inspect
     if: needs.inspect.outputs.batch != '' && needs.inspect.outputs.batch != '[]'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write

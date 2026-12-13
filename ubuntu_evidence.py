@@ -7,6 +7,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -450,23 +451,30 @@ def applies(base, patch, cache):
         return dsc[0]
 
 
-def select(ranks, packages, cache, limit=3):
+def select(ranks, packages, cache, limit, *, deadline=None):
     chosen, seen = [], set()
-    attempts = 0
+    checked = set()
     # Prefer the nearest fixed release when the priority and request are identical.
     order = sorted(ranks, key=lambda x: (-x[0], -x[1], -x[2], x[4], x[5], x[6], SUITES[x[7]]))
     for weight, score, count, date, cve, name, suite, newer, first in order:
         if name in seen or cve in seen:
             continue
-        if attempts >= 100 or len(chosen) >= limit:
+        if len(chosen) >= limit:
             break
-        attempts += 1
+        if deadline is not None and time.monotonic() >= deadline:
+            print("Search time budget reached. Returning verified proposals.")
+            break
         base, donor = packages[suite][name], packages[newer][name]
         try:
             result = patch_from(donor, cve, cache)
             if not result:
                 continue
             patch, patch_name, archive = result
+            digest = hashlib.sha256(patch).hexdigest()
+            identity = (name, suite, digest)
+            if identity in checked:
+                continue
+            checked.add(identity)
             original = applies(base, patch, cache)
             if not original:
                 continue
@@ -488,7 +496,7 @@ def select(ranks, packages, cache, limit=3):
                 fixed=first,
                 donor=donor["version"],
                 patch=patch_name,
-                sha256=hashlib.sha256(patch).hexdigest(),
+                sha256=digest,
                 archive=archive[1],
                 archive_hash=archive[3],
                 source_url=original[1],
