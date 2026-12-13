@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -69,11 +70,19 @@ def scope():
 
 
 def history(own=()):
-    issues = queue.all_issues()
-    if any(n not in own and item["state"] != "closed" for n, item in issues.items()):
-        return None
-    if not set(own).issubset(issues):
-        return None
+    # GitHub's list index may lag a successful issue POST. Retry reads only.
+    for delay in (0, 2, 4, 8, 16):
+        if delay:
+            time.sleep(delay)
+        issues = queue.all_issues()
+        if any(n not in own and item["state"] != "closed" for n, item in issues.items()):
+            return None
+        if set(own).issubset(issues):
+            if any(issues[n]["state"] != "open" for n in own):
+                return None
+            break
+    else:
+        raise RuntimeError("New request still absent from GitHub issue list. Stopped without retrying POST.")
     # Ignore PRs, but never resurrect a request even when its labels have changed.
     return {
         cve
