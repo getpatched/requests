@@ -53,9 +53,7 @@ def scope():
         raise ValueError("incomplete package inventory")
     excluded = set(main["packages"]) | set(live["packages"]) | {r["source"] for r in recipes}
     for page in range(1, 101):
-        repos = queue.get(
-            f"https://api.github.com/orgs/getpatched/repos?type=public&sort=created&direction=asc&per_page=100&page={page}"
-        )
+        repos = queue.get(queue.PUBLIC_REPOS + str(page))
         excluded.update(
             r["name"].lower().removeprefix("packaging-")
             for r in repos

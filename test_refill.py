@@ -35,6 +35,23 @@ def item(name="sample", number=1234):
 
 
 class Refill(unittest.TestCase):
+    def test_github_inventory_auth_is_scoped(self):
+        with patch.dict("os.environ", GH_TOKEN="test-only"), patch.object(q, "build_opener") as opener:
+            for url, auth in [
+                (q.PUBLIC_REPOS + "1", True),
+                (q.PUBLIC_REPOS + "2", True),
+                (q.PUBLIC_REPOS + "1&extra=yes", False),
+                ("https://api.github.com/orgs/another/repos", False),
+                ("https://getpatched.dev/recipes.json", False),
+                (q.API + q.REPO + "/issues", True),
+            ]:
+                response = opener.return_value.open.return_value.__enter__.return_value
+                response.url = url
+                response.status = 204
+                q.get(url)
+                request = opener.return_value.open.call_args.args[0]
+                self.assertEqual(request.has_header("Authorization"), auth)
+
     def test_cvss_and_reach(self):
         for vector, expected in [
             ("AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8),
