@@ -1,4 +1,5 @@
 """Publish a minimal, public view of community issues. No package or release writes."""
+import base64
 import hashlib
 from http.client import HTTPException
 import json
@@ -182,6 +183,29 @@ def all_issues():
     raise ValueError("issue list exceeds current pagination limit")
 
 
+def verified_scope(proof, run):
+    """Intersect the active scope with what was actually verified at the time."""
+    sha = proof["platformCommit"]
+    if not run or not re.fullmatch(SHA, sha) or run["head_sha"] != sha:
+        return None
+    data = get(f"{API}getpatched/platform/contents/packages.json?ref={sha}")
+    raw = base64.b64decode(data["content"])
+    if data["encoding"] != "base64" or hashlib.sha256(raw).hexdigest() != proof["policySha256"]:
+        return None
+    policy = json.loads(raw)["packages"][proof["source"]]["targets"][proof["target"]]
+    if (policy["packageVersion"] != proof["version"] or not isinstance(policy["binaryPackages"], list)
+            or set(policy["binaryPackages"]) != set(proof["binaries"])):
+        return None
+    scopes = {}
+    for cve in policy["targetCves"]:
+        old = (policy["advisoryPackagesByCve"].get(cve) if policy.get("advisoryPackagesByCve") is not None
+               else policy.get("advisoryPackages", policy["binaryPackages"]))
+        current = proof["advisoryPackages"].get(cve)
+        if isinstance(current, list) and isinstance(old, list):
+            scopes[cve] = sorted(set(old) & set(current))
+    return dict(proof, advisoryPackages=scopes)
+
+
 def sync():
     from urllib.parse import quote
     links = json.loads(Path("links.json").read_text())
@@ -192,14 +216,25 @@ def sync():
     if run_ids:
         try:
             data = get("https://getpatched.dev/api/community-evidence")
-            catalogue = {(r["source"], r["target"]): r for r in data["releases"]}
+            releases = data["releases"]
+            if not isinstance(releases, list):
+                raise ValueError("invalid release list")
         except (OSError, HTTPException, KeyError, TypeError, ValueError):
+            releases = []
             print("::warning::Release evidence unavailable. Withholding release statuses.")
         for run in run_ids:
             try:
                 runs[run] = get(f"{API}getpatched/platform/actions/runs/{run}")
             except (OSError, HTTPException, ValueError):
                 print(f"::warning::Verification run {run} unavailable")
+        for proof in releases:
+            try:
+                if proof["run"] in runs:
+                    scoped = verified_scope(proof, runs[proof["run"]])
+                    if scoped:
+                        catalogue[proof["source"], proof["target"]] = scoped
+            except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError):
+                print("::warning::Could not confirm historical release scope")
     now = datetime.now(timezone.utc)
     rows, changes = plan(issues.values(), links, catalogue, runs, now)
     managed = {name for name in LABELS if not name.startswith("type: ")}

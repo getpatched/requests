@@ -192,3 +192,21 @@ class Queue(unittest.TestCase):
                                      ("poppler","CVE-2025-52885","available")]:
             self.assertEqual(q.progress(dict(package=package,cve=cve),link,
                              {("poppler","ubuntu-focal-amd64"):proof},run,NOW),expected)
+
+    def test_historical_scope_survives_unrelated_changes_but_cannot_expand(self):
+        cve = "CVE-2026-53584"
+        old = dict(packageVersion=VERSION, binaryPackages=self.target["binaries"], targetCves=[cve],
+                   advisoryPackagesByCve={cve:["libgit2-1.1"]})
+        raw = json.dumps({"packages":{"libgit2":{"targets":{TARGET:old}}},"unrelated":True}).encode()
+        proof = dict(self.target, source="libgit2", target=TARGET, platformCommit=SHA,
+                     policySha256=q.hashlib.sha256(raw).hexdigest())
+        run = dict(RUN, head_sha=SHA)
+        with patch.object(q,"get",return_value=dict(encoding="base64",content=q.base64.b64encode(raw))):
+            scoped = q.verified_scope(proof,run)
+            self.assertEqual(scoped["advisoryPackages"],{cve:["libgit2-1.1"]})
+            self.assertIsNone(q.verified_scope(dict(proof,policySha256="b"*64),run))
+            self.assertIsNone(q.verified_scope(proof,dict(run,head_sha="b"*40)))
+            for channel in ("early","public"):
+                scoped.update(channel=channel,until=(NOW+timedelta(days=1)).isoformat())
+                self.assertEqual(q.progress(dict(package="libgit2-dev",cve=cve),self.link,
+                    {("libgit2",TARGET):scoped},run,NOW),"testing")
