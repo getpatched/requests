@@ -96,17 +96,21 @@ def verified(link, run):
                  re.fullmatch("Verification only " + re.escape(title) + r"( request [0-9]+-[0-9]+)?", run["display_title"]) is not None))
 
 
-def matches(row, link, scope):
+def applicable_binaries(row, link, scope):
     binaries = scope["binaries"]
-    if (scope["version"] != link["version"] or not isinstance(binaries, list) or not binaries
-            or (row["package"] != link["source"] and row["package"] not in binaries)):
-        return False
-    if not row["cve"]:
-        return True
-    mapping = scope["advisoryPackages"]
-    covered = mapping.get(row["cve"]) if isinstance(mapping, dict) else None
-    return (isinstance(covered, list) and bool(covered) and set(covered).issubset(binaries)
-            and (row["package"] not in binaries or row["package"] in covered))
+    if scope["version"] != link["version"] or not isinstance(binaries, list) or not binaries:
+        return set()
+    covered = set(binaries)
+    if row["cve"]:
+        mapping = scope["advisoryPackages"]
+        names = mapping.get(row["cve"]) if isinstance(mapping, dict) else None
+        if not isinstance(names, list) or not set(names).issubset(covered):
+            return set()
+        covered = set(names)
+    # A name that is also a binary must match that exact binary.
+    if row["package"] in binaries or row["package"] != link["source"]:
+        return covered & {row["package"]}
+    return covered
 
 
 def progress(row, link, catalogue, run, now):
@@ -117,13 +121,14 @@ def progress(row, link, catalogue, run, now):
     if scopes is None:
         scopes = {cve: build.get("advisoryPackages", build["binaryPackages"]) for cve in build["targetCves"]}
     historical = dict(version=build["packageVersion"], binaries=build["binaryPackages"], advisoryPackages=scopes)
-    if (row["cve"] and row["cve"] not in build["targetCves"]) or not matches(row, link, historical):
+    verified_names = applicable_binaries(row, link, historical)
+    if (row["cve"] and row["cve"] not in build["targetCves"]) or not verified_names:
         return "in progress"
     row.update(source=link["source"], commit=link["commit"], version=link["version"], run=link["run"])
     proof = catalogue.get((link["source"], link["target"]))
     if (not proof or proof["commit"] != link["commit"] or proof["run"] != link["run"]
             or proof["platformCommit"] != run["head_sha"] or proof["policySha256"] != run["policySha256"]
-            or not matches(row, link, proof)):
+            or not verified_names.intersection(applicable_binaries(row, link, proof))):
         return "testing"
     checked = datetime.fromisoformat(proof["checked"].replace("Z", "+00:00"))
     if not timedelta() <= now - checked < timedelta(hours=24):

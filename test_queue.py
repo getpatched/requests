@@ -227,6 +227,14 @@ class Queue(unittest.TestCase):
             for name,expected in [("libgit2-dev","in progress"),("libgit2-1.1","available" if channel=="public" else "sponsor early access")]:
                 self.assertEqual(q.progress(dict(package=name,cve=cve),self.link,
                     {("libgit2",TARGET):proof},run,NOW),expected)
+            for binary,expected in [("libgit2-dev","testing"),("libgit2-1.1","available" if channel=="public" else "sponsor early access")]:
+                scoped = dict(proof,advisoryPackages={cve:[binary]})
+                self.assertEqual(q.progress(dict(package="libgit2",cve=cve),self.link,
+                    {("libgit2",TARGET):scoped},run,NOW),expected)
+            with patch.dict(run["packages"]["libgit2"]["targets"][TARGET],
+                            {"binaryPackages":["libgit2","libgit2-dev"]}):
+                self.assertEqual(q.progress(dict(package="libgit2",cve=""),self.link,
+                    {("libgit2",TARGET):proof},run,NOW),"testing")
             for key,wrong in [("platformCommit","b"*40),("policySha256","f"*64)]:
                 self.assertEqual(q.progress(dict(package="libgit2-1.1",cve=cve),self.link,
                     {("libgit2",TARGET):dict(proof,**{key:wrong})},run,NOW),"testing")
