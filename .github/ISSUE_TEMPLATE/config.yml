@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report an undisclosed vulnerability privately
+    url: https://github.com/getpatched/platform/security/advisories/new
+    about: Do not include private vulnerability details in a public issue.
+  - name: Report a bug in an existing package
+    url: https://getpatched.dev/packages
+    about: Open the affected package repository from its catalogue entry.

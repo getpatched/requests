@@ -1,0 +1,58 @@
+{
+  "type: package": [
+    "3455a1",
+    "Suggest a package for maintenance"
+  ],
+  "type: patch": [
+    "9a400f",
+    "Request a fix for a publicly disclosed CVE"
+  ],
+  "type: target": [
+    "4b389d",
+    "Extend a package to another distribution, release or architecture"
+  ],
+  "status: requested": [
+    "e2e8ef",
+    "Awaiting assessment"
+  ],
+  "status: investigating": [
+    "206dcc",
+    "Checking feasibility and upstream fixes"
+  ],
+  "status: accepted": [
+    "6946af",
+    "Selected for maintenance"
+  ],
+  "status: in progress": [
+    "f2ce55",
+    "Patch development underway"
+  ],
+  "status: testing": [
+    "f59b47",
+    "Verification underway or awaiting release"
+  ],
+  "status: sponsor early access": [
+    "8d4a20",
+    "Active sponsor window"
+  ],
+  "status: available": [
+    "207447",
+    "Verified build listed in signed public APT indexes"
+  ],
+  "status: declined": [
+    "505961",
+    "Maintainers declined this request"
+  ],
+  "status: superseded": [
+    "687585",
+    "Already addressed elsewhere"
+  ],
+  "needs details": [
+    "f8cece",
+    "Check the required package, target and public CVE fields"
+  ],
+  "possible duplicate": [
+    "dec8ff",
+    "See related requests before starting new work"
+  ]
+}

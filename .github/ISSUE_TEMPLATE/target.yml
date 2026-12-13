@@ -1,0 +1,67 @@
+name: Request OS or architecture support
+description: Extend a package to another distribution, release or architecture
+title: "[Target] "
+labels: ["type: target", "status: requested"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This request is public.** [Search existing requests](https://getpatched.dev/requests) first. Vote with 👍 on an existing issue.
+        Never include credentials, private hostnames or undisclosed vulnerabilities. [Report privately](https://github.com/getpatched/platform/security/advisories/new).
+        Submit one package and target per issue.
+  - type: input
+    id: package
+    attributes:
+      label: Package name
+      description: Enter one Debian or Ubuntu package name.
+      placeholder: libgit2
+    validations:
+      required: true
+  - type: dropdown
+    id: distro
+    attributes:
+      label: Distribution
+      options: [Ubuntu, Debian]
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: Enter the version number or codename you want to use.
+      placeholder: "22.04"
+    validations:
+      required: true
+  - type: input
+    id: architecture
+    attributes:
+      label: Architecture
+      description: Run dpkg --print-architecture on the target machine.
+      placeholder: amd64
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Installed version
+      description: Include the exact version if known.
+  - type: input
+    id: cve
+    attributes:
+      label: Public CVE
+      description: Enter a single published CVE identifier.
+      placeholder: CVE-2026-53584
+    validations:
+      required: false
+  - type: input
+    id: upstream
+    attributes:
+      label: Upstream fix
+      description: Link to a public advisory or patch if available.
+  - type: textarea
+    id: context
+    attributes:
+      label: Use case
+      description: What do you need to keep running? Mention any kernel constraints here.
+    validations:
+      required: true
