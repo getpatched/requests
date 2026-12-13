@@ -1,4 +1,4 @@
-"""Replenish an empty request queue with public, mechanically checked Ubuntu fixes."""
+"""Maintain ten open requests with public, mechanically checked Ubuntu fixes."""
 
 import argparse
 import base64
@@ -7,13 +7,14 @@ import os
 import re
 import tempfile
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import queue_sync as queue
 import ubuntu_evidence as ubuntu
 
-LIMIT = 3
+TARGET = 10
 LABELS = ["type: patch", "status: requested"]
 VERSION = r"(?:[0-9]+:)?[0-9][A-Za-z0-9.+~-]{0,119}"
 SHA256 = r"[0-9a-f]{64}"
@@ -69,14 +70,19 @@ def scope():
     return targets(main) & targets(live), excluded
 
 
+@dataclass(frozen=True)
+class QueueState:
+    slots: int
+    packages: set[str]
+    cves: set[str]
+
+
 def history(own=(), *, visibility_only=False):
     # GitHub's list index may lag a successful issue POST. Retry reads only.
     for delay in (0, 2, 4, 8, 16):
         if delay:
             time.sleep(delay)
-        issues = queue.all_issues()
-        if not visibility_only and any(n not in own and item["state"] != "closed" for n, item in issues.items()):
-            return None
+        issues = queue.all_issues()  # Includes closed issues and omits pull requests.
         if set(own).issubset(issues):
             if visibility_only:
                 return None
@@ -85,32 +91,37 @@ def history(own=(), *, visibility_only=False):
             break
     else:
         raise RuntimeError("New request still absent from GitHub issue list. Stopped without retrying POST.")
-    # Ignore PRs, but never resurrect a request even when its labels have changed.
-    return {
+    opened = [item for item in issues.values() if item["state"] != "closed"]
+    packages = {row["package"] for item in opened if (row := queue.fields(item))}
+    cves = {
         cve
         for item in issues.values()
         for cve in re.findall(
             r"\b" + queue.CVE + r"\b", (item["title"] + "\n" + (item["body"] or "")).upper()
         )
     }
+    return QueueState(max(0, TARGET - len(opened)), packages, cves)
 
 
 def prepare():
-    skipped = history()
-    if skipped is None:
-        print("Open community request present. Skipping search.")
+    state = history()
+    print(f"Open slots to reach {TARGET} requests: {state.slots}")
+    if not state.slots:
+        print("Queue at or above target. Skipping search.")
         return
     suites, excluded = scope()
+    excluded.update(state.packages)
     if not suites:
         print("No matching enabled Ubuntu amd64 target.")
         return
-    return dict(suites=sorted(suites), excluded=sorted(excluded), skipped=sorted(skipped))
+    return dict(suites=sorted(suites), excluded=sorted(excluded), skipped=sorted(state.cves), slots=state.slots)
 
 
 def scan(config):
     now = datetime.now(timezone.utc)
-    if not config:
+    if not config or config["slots"] <= 0:
         return []
+    deadline = time.monotonic() + 20 * 60
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         path = root / "osv.tar.xz"
@@ -126,7 +137,9 @@ def scan(config):
         indexes = {s: ubuntu.update(root, s) for s in sorted(suites)}
         ranked, packages = ubuntu.ranked(rows, indexes)
         print(f"Examining {len(set(item[5] for item in ranked))} sources with newer fixes")
-        return ubuntu.select(ranked, packages, root, LIMIT)
+        chosen = ubuntu.select(ranked, packages, root, min(TARGET, config["slots"]), deadline=deadline)
+        print(f"Qualified {len(chosen)} proposals for {config['slots']} slots.")
+        return chosen
 
 
 def validate(item, now):
@@ -223,26 +236,30 @@ Review this user-space backport for Ubuntu {ubuntu.SUITES[suite]} amd64. Confirm
 
 
 def submit(items, write=False):
-    if not isinstance(items, list) or len(items) > LIMIT:
+    if not isinstance(items, list) or len(items) > TARGET:
         raise ValueError("invalid batch")
     now = datetime.now(timezone.utc)
     bodies = [payload(item, now) for item in items]
     if any(len({item[k] for item in items}) != len(items) for k in ("source", "cve")):
         raise ValueError("duplicate batch")
     created = []
+    previewed = 0
     for item, body in zip(items, bodies):
         suites, excluded = scope()
-        skipped = history(created)
-        if skipped is None:
-            print("Queue changed. Stopping.")
+        state = history(created)
+        if state is None or state.slots <= previewed:
+            print("Queue is full or a submitted request was closed. Stopping.")
             break
-        if item["suite"] not in suites or item["source"] in excluded or item["cve"] in skipped:
+        if (item["suite"] not in suites or item["source"] in excluded
+                or item["source"] in state.packages or item["cve"] in state.cves):
             continue
         print(body["title"], item["score"], item["reach"])
         if write:
             result = queue.get(REPOSITORY + "/issues", "POST", body)
             created.append(result["number"])
             print("Opened request", result["number"])
+        else:
+            previewed += 1
     if created:
         history(created, visibility_only=True)  # Allow the final issue to become visible before the feed sync.
     return created
