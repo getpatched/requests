@@ -1,0 +1,73 @@
+name: Refill empty request queue
+on:
+  schedule:
+    - cron: "13 15 * * *"
+  workflow_dispatch:
+    inputs:
+      create:
+        description: Open up to three verified backport requests if the queue is empty
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: empty-request-refill
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.repository == 'getpatched/requests' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      batch: ${{ steps.scan.outputs.batch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: /usr/bin/python3 -B -m unittest
+      - name: Check issue history and enabled packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: /usr/bin/python3 -B refill.py prepare
+      - name: Check signed sources and backport applicability without a write token
+        id: scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f search.json ]]; then
+            /usr/bin/python3 -c 'import apt_pkg'
+            /usr/bin/python3 -Bu refill.py scan
+          fi
+
+  requests:
+    needs: inspect
+    if: needs.inspect.outputs.batch != '' && needs.inspect.outputs.batch != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Recheck the queue and package inventory before each request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ needs.inspect.outputs.batch }}
+          MODE: ${{ (github.event_name == 'schedule' || inputs.create) && 'submit' || 'preview' }}
+        run: /usr/bin/python3 -B refill.py "$MODE"
+
+  refresh:
+    needs: requests
+    if: always() && needs.requests.result != 'skipped' && (github.event_name == 'schedule' || inputs.create)
+    permissions:
+      contents: read
+      issues: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/sync.yml
