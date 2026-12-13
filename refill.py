@@ -69,15 +69,17 @@ def scope():
     return targets(main) & targets(live), excluded
 
 
-def history(own=()):
+def history(own=(), *, visibility_only=False):
     # GitHub's list index may lag a successful issue POST. Retry reads only.
     for delay in (0, 2, 4, 8, 16):
         if delay:
             time.sleep(delay)
         issues = queue.all_issues()
-        if any(n not in own and item["state"] != "closed" for n, item in issues.items()):
+        if not visibility_only and any(n not in own and item["state"] != "closed" for n, item in issues.items()):
             return None
         if set(own).issubset(issues):
+            if visibility_only:
+                return None
             if any(issues[n]["state"] != "open" for n in own):
                 return None
             break
@@ -242,7 +244,7 @@ def submit(items, write=False):
             created.append(result["number"])
             print("Opened request", result["number"])
     if created:
-        history(created)  # Allow the final issue to become visible before the feed sync.
+        history(created, visibility_only=True)  # Allow the final issue to become visible before the feed sync.
     return created
 
 

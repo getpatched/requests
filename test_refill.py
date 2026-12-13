@@ -135,6 +135,18 @@ class Refill(unittest.TestCase):
             with patch.object(q,"all_issues",return_value={15:dict(state="closed")}):
                 self.assertIsNone(r.history([15]))
 
+    def test_final_visibility_waits_even_if_someone_else_arrives(self):
+        other = {42: dict(state="open")}
+        with (
+            patch.object(r.time, "sleep") as pause,
+            patch.object(r, "scope", return_value=({"focal"}, set())),
+            patch.object(q, "get", return_value=dict(number=15)) as api,
+            patch.object(q, "all_issues", side_effect=[{}, other, other, {**other, 15: dict(state="open")}]),
+        ):
+            self.assertEqual(r.submit([item(), item("second",2222)], True), [15])
+            api.assert_called_once()
+            pause.assert_called_once_with(2)
+
     def test_preview_and_race(self):
         items = [item(), item("second", 2222), item("third", 3333)]
         with (
