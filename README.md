@@ -8,6 +8,19 @@ Search [existing requests](https://github.com/getpatched/requests/issues) first.
 
 Report package bugs in the relevant [package repository](https://github.com/orgs/getpatched/repositories). [Report undisclosed vulnerabilities privately](https://github.com/getpatched/platform/security/advisories/new). Never post credentials or private infrastructure details.
 
+## Automatic backport requests
+
+[Refill empty request queue](https://github.com/getpatched/requests/actions/workflows/refill.yml) checks daily at 15:13 UTC. Manual runs preview by default. Choose **create** on main to open up to three real proposals. The workflow stops for any open issue, including incomplete requests. Pull requests do not count. It skips any CVE mentioned in existing or closed issues and takes at most one candidate per source and CVE. A fresh check before each write detects other arrivals. GitHub has no atomic check-and-create, so a concurrent user issue can still arrive during the final API call.
+
+1. Intersect the live and main Platform policy. Limit discovery to enabled Ubuntu Focal and Jammy amd64 user-space targets. Exclude existing package repositories, recipes and Platform sources. Kernel builds and other targets need separate support.
+2. Read [Canonical OSV](https://documentation.ubuntu.com/security/security-updates/osv/) published within 90 days. Require the exact latest public source version in the affected list and a matching binary in signed amd64 indexes. Ubuntu Pro advisories may identify affected public versions. No private sources or packages are used.
+3. Require a public fixed version for the same source in a newer Ubuntu LTS through 26.04. Download the active CVE-named patch from a signed newer source package. Verify source hashes, unpack the original target with its packaging changes and require a clean `git apply --check`. The job skips ambiguous patch series and common vendor directories. It never builds or runs package code.
+4. Sort by 75% maximum [CVSS v3 base score](https://www.first.org/cvss/v3.1/specification-document) and 25% reach. Reach is the number of distinct other binary packages with a Depends or Pre-Depends reference to the source's binaries, including alternatives. Scale it as `min(10, 2.5 × log10(1 + count))`. This estimates dependency reach across main and universe. It cannot measure installations, vulnerable feature use or exploitability.
+
+Only CVSS v3 scores of 4.0 or higher qualify. The search checks up to 100 ranked combinations. It supports quilt sources up to 160 MiB and packaging archives up to 16 MiB. A smaller or empty batch is valid. Review the [run logs](https://github.com/getpatched/requests/actions/workflows/refill.yml) for inaccessible files or failed patch checks. Rerun the whole workflow after transient failures. A partial batch leaves open requests that stop the next run.
+
+The reader and writer use separate runners. Only fixed-format evidence crosses the boundary. The writer validates each proposal against the current inventory, checks freshness and refuses stale main revisions. The workflow calls the existing feed sync explicitly after submission. Every proposal starts as **Requested**. A clean patch check still requires human assessment, baseline reproduction, upstream and installed-package tests, scanning and the normal release gates.
+
 ## Triage
 
 - **Requested** means awaiting assessment. Use **Investigating** to check feasibility. For **Accepted** or **In progress**, review a links.json entry keyed by issue number with `{"body":"<digest>","plan":"accepted"}` or `"plan":"in progress"`. Remove the investigating label when proceeding. For **Declined** or **Superseded**, explain why and close the issue.
