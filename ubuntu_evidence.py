@@ -182,6 +182,19 @@ def sections(lists, kind):
         raise ValueError("index decompression failed")
 
 
+def kernel_source(entry):
+    # Reject the entire source, including mixed user-space/DKMS projects.
+    fields = ("Package", "Binary", "Section", "Package-List", "Build-Depends", "Build-Depends-Indep")
+    return any(
+        re.search(
+            r"(?:^|[^a-z0-9])(?:dkms|kmod|kernel|linux-headers|linux-modules|module-assistant)(?:$|[^a-z0-9])",
+            entry.get(key, ""),
+            re.IGNORECASE,
+        )
+        for key in fields
+    )
+
+
 def sources(lists, names):
     import apt_pkg
 
@@ -196,9 +209,10 @@ def sources(lists, names):
             version=version,
             directory=entry["Directory"],
             fmt=entry["Format"],
+            kernel=kernel_source(entry),
             files=entry["Checksums-Sha256"].strip().splitlines(),
         )
-    return result
+    return {name: row for name, row in result.items() if not row["kernel"]}
 
 
 def reach(lists, packages):
@@ -390,7 +404,7 @@ def applies(base, patch, cache):
             or ".." in path.split("/")
             or re.search(
                 r"(?:^|[/_.+-])(?:vendors?|vendored|vendoring|(?:third|3rd)[_-]?party|"
-                r"extern(?:al)?s?|bundled|deps|node_modules|git|debian|arm(?:64|hf|el|v[0-9a-z]+)?|"
+                r"kernel|dkms|kmod|module/os/linux|extern(?:al)?s?|bundled|deps|node_modules|git|debian|arm(?:64|hf|el|v[0-9a-z]+)?|"
                 r"aarch64|mips[0-9a-z]*|riscv[0-9]*|s390x?|powerpc[0-9a-z]*|ppc[0-9a-z]*|"
                 r"sparc[0-9]*|loong(?:arch)?[0-9]*|ia64|i?[3-6]86|darwin|win32|macos|windows|android|"
                 r"freebsd|netbsd|openbsd|dragonfly|solaris|aix|illumos|plan9|ios|wasm|wasip1)"

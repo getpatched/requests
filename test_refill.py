@@ -174,6 +174,30 @@ class Refill(unittest.TestCase):
             self.assertFalse(find(excluded=["foo"]))
             self.assertFalse(find(skip=["CVE-2026-1234"]))
 
+    def test_mixed_kernel_sources_never_fall_back_to_an_older_version(self):
+        for fields in (
+            {"Binary": "zfsutils-linux, zfs-dkms"},
+            {"Binary": "openafs-modules-dkms, openafs-client"},
+            {"Section": "universe/kernel"},
+            {"Build-Depends": "debhelper, dkms (>= 2.0)"},
+            {"Package-List": "v4l2loopback-dkms deb kernel optional arch=all"},
+        ):
+            self.assertTrue(u.kernel_source(fields))
+        normal = {
+            "Package": "example",
+            "Version": "1",
+            "Directory": "pool/main/e/example",
+            "Format": "3.0 (quilt)",
+            "Checksums-Sha256": "abc",
+            "Binary": "example, example-tools",
+        }
+        self.assertFalse(u.kernel_source(normal))
+        mixed = dict(normal, Version="2", Binary="example, example-dkms")
+        with patch.dict("sys.modules", {"apt_pkg": Mock(version_compare=lambda a, b: int(a) - int(b))}):
+            for entries in ([normal, mixed], [mixed, normal]):
+                with patch.object(u, "sections", return_value=entries):
+                    self.assertFalse(u.sources(None, {"example"}))
+
     def test_exact_target_version_and_fixed_donor(self):
         row = dict(
             source="foo",
@@ -271,6 +295,8 @@ class Refill(unittest.TestCase):
                 "vendored-lib",
                 "third_party_code",
                 "extern/zlib",
+                "kernel",
+                "module/os/linux",
                 "arm64",
                 "aarch64",
                 "riscv64",
