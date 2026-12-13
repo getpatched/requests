@@ -1,5 +1,6 @@
 import io
 import tarfile
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -246,6 +247,42 @@ class Refill(unittest.TestCase):
                     patch.object(u, "obtain", return_value=path),
                 ):
                     self.assertEqual(bool(u.patch_from({}, "CVE-2026-1234", None)), ok)
+
+    def test_apply_check_rejects_vendored_or_incompatible_paths(self):
+        real_run = subprocess.run
+
+        def extract_or_git(command, **kwargs):
+            if command[0] != "dpkg-source":
+                return real_run(command, **kwargs)
+            dest = Path(command[-1]) / filename
+            dest.parent.mkdir(parents=True)
+            dest.write_text("before\n")
+
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch.object(u, "assets", return_value=[("test.dsc", "url", 12, "")]),
+            patch.object(u, "obtain"),
+            patch.object(subprocess, "run", side_effect=extract_or_git),
+        ):
+            for component in (
+                "core",
+                "amd64",
+                "_vendored",
+                "vendored-lib",
+                "third_party_code",
+                "arm64",
+                "aarch64",
+                "riscv64",
+                "ppc64el",
+            ):
+                filename = f"src/{component}/foo.c"
+                diff = f"--- a/{filename}\n+++ b/{filename}\n@@ -1 +1 @@\n-before\n+after\n".encode()
+                self.assertEqual(bool(u.applies({}, diff, Path(work))), component in {"core", "amd64"})
+            filename = "src/core/foo.c"
+            with self.assertRaises(subprocess.CalledProcessError):
+                u.applies(
+                    {}, diff.replace(b"ppc64el", b"core").replace(b"-before", b"-unknown"), Path(work)
+                )
 
     def test_clean_application_and_unique_bounded_batch(self):
         ranks = [

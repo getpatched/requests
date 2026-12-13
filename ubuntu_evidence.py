@@ -358,7 +358,7 @@ def applies(base, patch, cache):
     for part in parts:
         obtain(part, cache)
     with tempfile.TemporaryDirectory() as work:
-        root = Path(work) / "src"
+        root = Path(work).resolve() / "src"
         env = {"PATH": "/usr/bin:/bin", "HOME": work, "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1"}
         # Signatures on the APT indexes authenticate every downloaded file, including the .dsc.
         subprocess.run(
@@ -388,25 +388,16 @@ def applies(base, patch, cache):
             not re.fullmatch(r"[A-Za-z0-9_./+~-]+", path)
             or path.startswith("/")
             or ".." in path.split("/")
-            or set(path.lower().split("/"))
-            & {
-                "vendor",
-                "vendors",
-                "vendored",
-                "third_party",
-                "third-party",
-                "external",
-                "thirdparty",
-                "3rdparty",
-                "3rd-party",
-                "3rd_party",
-                "_vendor",
-                "bundled",
-                "deps",
-                "node_modules",
-                ".git",
-                "debian",
-            }
+            or re.search(
+                r"(?:^|[/_.+-])(?:vendors?|vendored|vendoring|(?:third|3rd)[_-]?party|"
+                r"external|bundled|deps|node_modules|git|debian|arm(?:64|hf|el|v[0-9a-z]+)?|"
+                r"aarch64|mips[0-9a-z]*|riscv[0-9]*|s390x?|powerpc[0-9a-z]*|ppc[0-9a-z]*|"
+                r"sparc[0-9]*|loongarch[0-9]*|ia64|i[3-6]86|darwin|win32|macos|windows|android)"
+                r"(?:$|[/_.+-])",
+                path,
+                re.IGNORECASE,
+            )
+            or (root / path).resolve() != (root / path)
             or not (root / path).resolve().is_relative_to(root)
             for path in paths
         ):
