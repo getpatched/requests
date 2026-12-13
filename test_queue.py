@@ -99,6 +99,12 @@ class Queue(unittest.TestCase):
         self.assertEqual([r["related"] for r in rows], [[2],[1],[],[]])
         self.assertIn("possible duplicate", changes[2][1])
 
+        older = [dict(issue(n,status="superseded"),state="closed") for n in (1,2,3)]
+        rows, changes = self.plan(*older, issue(5), issue(4))
+        self.assertEqual(rows[3]["related"], [4,1,2])
+        self.assertEqual(rows[4]["related"], [5,1,2])
+        self.assertEqual([n for n, (_,labels) in changes.items() if "possible duplicate" in labels],[5])
+
     def test_verified_build_and_catalogue(self):
         self.assertEqual(self.plan()[0][0]["status"],"available")
         for key,value in [("run",46), ("channel","invalid"), ("commit","b"*40)]:

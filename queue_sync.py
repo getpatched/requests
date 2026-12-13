@@ -139,7 +139,7 @@ def progress(row, link, catalogue, run, now):
 
 
 def plan(issues, links, catalogue, runs, now):
-    groups, rows, changes = defaultdict(list), [], {}
+    groups, rows, changes, active = defaultdict(list), [], {}, set()
     for issue in issues:
         n = issue["number"]
         labels = {l["name"] for l in issue["labels"]}
@@ -171,16 +171,20 @@ def plan(issues, links, catalogue, runs, now):
             if issue["state"] == "closed" and status not in {"declined", "superseded", "available"}:
                 status = "closed"
             row.update(number=n, status=status, votes=issue["reactions"]["+1"])
+            if issue["state"] == "open" and status not in {"declined", "superseded"}:
+                active.add(n)
             groups[row["package"], row["target"], row["cve"]].append(n)
             rows.append(row)
         if status != "closed":
             desired.add("status: " + status)
         changes[n] = (labels, desired)
+    for group in groups.values():
+        group.sort(key=lambda number: (number not in active, number))
     for row in rows:
         n = row["number"]
         matches = groups[row["package"], row["target"], row["cve"]]
-        row["related"] = [other for other in matches if other != n][:3]
-        if n != min(matches):
+        row["related"] = [other for other in matches[:4] if other != n][:3]
+        if n in active and n != matches[0]:
             changes[n][1].add("possible duplicate")
     return rows, changes
 
