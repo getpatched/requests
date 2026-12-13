@@ -103,10 +103,13 @@ def progress(row, link, catalogue, run, now):
     if (not proof or proof["version"] != link["version"] or proof["commit"] != link["commit"]
             or proof["run"] != link["run"] or not isinstance(proof["binaries"], list)
             or (row["package"] != link["source"] and row["package"] not in proof["binaries"])
-            or not isinstance(proof["cves"], list)
-            or not all(isinstance(value, str) and re.fullmatch(CVE, value) for value in proof["cves"])
-            or (row["cve"] and row["cve"] not in proof["cves"])):
+            or not isinstance(proof["advisoryPackages"], dict)):
         return "testing"
+    if row["cve"]:
+        covered = proof["advisoryPackages"].get(row["cve"])
+        if (not isinstance(covered, list) or not covered or not set(covered).issubset(proof["binaries"])
+                or (row["package"] in proof["binaries"] and row["package"] not in covered)):
+            return "testing"
     checked = datetime.fromisoformat(proof["checked"].replace("Z", "+00:00"))
     if not timedelta() <= now - checked < timedelta(hours=24):
         return "testing"

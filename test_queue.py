@@ -53,7 +53,7 @@ def issue(n=1, body=BODY, status="requested"):
 
 class Queue(unittest.TestCase):
     def setUp(self):
-        self.target = dict(version=VERSION, binaries=["libgit2-1.1","libgit2-dev"], cves=["CVE-2026-53584"],
+        self.target = dict(version=VERSION, binaries=["libgit2-1.1","libgit2-dev"], advisoryPackages={"CVE-2026-53584":["libgit2-1.1","libgit2-dev"]},
                            checked=NOW.isoformat(), commit=SHA, run=45, channel="public")
         self.link = dict(source="libgit2", target=TARGET, commit=SHA, run=45, version=VERSION,
                          body=q.fingerprint(issue()))
@@ -97,7 +97,7 @@ class Queue(unittest.TestCase):
         for key,value in [("run",46), ("channel","invalid"), ("commit","b"*40)]:
             with patch.dict(self.target, {key:value}):
                 self.assertEqual(self.plan()[0][0]["status"],"testing")
-        for key,value in [("version","2"),("cves",[]), ("cves","CVE-2026-535840"), ("cves",[None]),("checked",(NOW-timedelta(days=1)).isoformat())]:
+        for key,value in [("version","2"),("advisoryPackages",[]), ("advisoryPackages","CVE-2026-535840"), ("advisoryPackages",[None]),("checked",(NOW-timedelta(days=1)).isoformat())]:
             with patch.dict(self.target, {key:value}):
                 self.assertEqual(self.plan()[0][0]["status"],"testing")
         for key,value in [("conclusion","failure"), ("head_branch","fork"), ("display_title","fake"),("path","other")]:
@@ -180,3 +180,15 @@ class Queue(unittest.TestCase):
             item = issue(body=BODY.replace("libgit2",name))
             self.link["body"] = q.fingerprint(item)
             self.assertEqual(self.plan(item)[0][0]["status"],expected)
+
+    def test_binary_cve_requires_advisory_scope(self):
+        proof = dict(self.target, binaries=["libpoppler97","libpoppler-glib-doc"],
+                     advisoryPackages={"CVE-2025-52885":["libpoppler97"]})
+        link = dict(self.link,source="poppler",target="ubuntu-focal-amd64")
+        run = dict(RUN, display_title=f"Verify poppler on ubuntu-focal-amd64 at {SHA}")
+        for package,cve,expected in [("libpoppler-glib-doc","CVE-2025-52885","testing"),
+                                     ("libpoppler-glib-doc","","available"),
+                                     ("libpoppler97","CVE-2025-52885","available"),
+                                     ("poppler","CVE-2025-52885","available")]:
+            self.assertEqual(q.progress(dict(package=package,cve=cve),link,
+                             {("poppler","ubuntu-focal-amd64"):proof},run,NOW),expected)
