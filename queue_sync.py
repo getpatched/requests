@@ -96,21 +96,35 @@ def verified(link, run):
                  re.fullmatch("Verification only " + re.escape(title) + r"( request [0-9]+-[0-9]+)?", run["display_title"]) is not None))
 
 
+def matches(row, link, scope):
+    binaries = scope["binaries"]
+    if (scope["version"] != link["version"] or not isinstance(binaries, list) or not binaries
+            or (row["package"] != link["source"] and row["package"] not in binaries)):
+        return False
+    if not row["cve"]:
+        return True
+    mapping = scope["advisoryPackages"]
+    covered = mapping.get(row["cve"]) if isinstance(mapping, dict) else None
+    return (isinstance(covered, list) and bool(covered) and set(covered).issubset(binaries)
+            and (row["package"] not in binaries or row["package"] in covered))
+
+
 def progress(row, link, catalogue, run, now):
     if not run or not verified(link, run):
         return "in progress"
+    build = run["packages"][link["source"]]["targets"][link["target"]]
+    scopes = build.get("advisoryPackagesByCve")
+    if scopes is None:
+        scopes = {cve: build.get("advisoryPackages", build["binaryPackages"]) for cve in build["targetCves"]}
+    historical = dict(version=build["packageVersion"], binaries=build["binaryPackages"], advisoryPackages=scopes)
+    if (row["cve"] and row["cve"] not in build["targetCves"]) or not matches(row, link, historical):
+        return "in progress"
     row.update(source=link["source"], commit=link["commit"], version=link["version"], run=link["run"])
     proof = catalogue.get((link["source"], link["target"]))
-    if (not proof or proof["version"] != link["version"] or proof["commit"] != link["commit"]
-            or proof["run"] != link["run"] or not isinstance(proof["binaries"], list)
-            or (row["package"] != link["source"] and row["package"] not in proof["binaries"])
-            or not isinstance(proof["advisoryPackages"], dict)):
+    if (not proof or proof["commit"] != link["commit"] or proof["run"] != link["run"]
+            or proof["platformCommit"] != run["head_sha"] or proof["policySha256"] != run["policySha256"]
+            or not matches(row, link, proof)):
         return "testing"
-    if row["cve"]:
-        covered = proof["advisoryPackages"].get(row["cve"])
-        if (not isinstance(covered, list) or not covered or not set(covered).issubset(proof["binaries"])
-                or (row["package"] in proof["binaries"] and row["package"] not in covered)):
-            return "testing"
     checked = datetime.fromisoformat(proof["checked"].replace("Z", "+00:00"))
     if not timedelta() <= now - checked < timedelta(hours=24):
         return "testing"
@@ -183,27 +197,16 @@ def all_issues():
     raise ValueError("issue list exceeds current pagination limit")
 
 
-def verified_scope(proof, run):
-    """Intersect the active scope with what was actually verified at the time."""
-    sha = proof["platformCommit"]
-    if not run or not re.fullmatch(SHA, sha) or run["head_sha"] != sha:
-        return None
+def build_run(run_id):
+    run = get(f"{API}getpatched/platform/actions/runs/{run_id}")
+    sha = run["head_sha"]
+    if not re.fullmatch(SHA, sha):
+        raise ValueError("invalid Platform revision")
     data = get(f"{API}getpatched/platform/contents/packages.json?ref={sha}")
+    if data["encoding"] != "base64":
+        raise ValueError("unexpected policy encoding")
     raw = base64.b64decode(data["content"])
-    if data["encoding"] != "base64" or hashlib.sha256(raw).hexdigest() != proof["policySha256"]:
-        return None
-    policy = json.loads(raw)["packages"][proof["source"]]["targets"][proof["target"]]
-    if (policy["packageVersion"] != proof["version"] or not isinstance(policy["binaryPackages"], list)
-            or set(policy["binaryPackages"]) != set(proof["binaries"])):
-        return None
-    scopes = {}
-    for cve in policy["targetCves"]:
-        old = (policy["advisoryPackagesByCve"].get(cve) if policy.get("advisoryPackagesByCve") is not None
-               else policy.get("advisoryPackages", policy["binaryPackages"]))
-        current = proof["advisoryPackages"].get(cve)
-        if isinstance(current, list) and isinstance(old, list):
-            scopes[cve] = sorted(set(old) & set(current))
-    return dict(proof, advisoryPackages=scopes)
+    return dict(run, packages=json.loads(raw)["packages"], policySha256=hashlib.sha256(raw).hexdigest())
 
 
 def sync():
@@ -216,25 +219,14 @@ def sync():
     if run_ids:
         try:
             data = get("https://getpatched.dev/api/community-evidence")
-            releases = data["releases"]
-            if not isinstance(releases, list):
-                raise ValueError("invalid release list")
+            catalogue = {(r["source"], r["target"]): r for r in data["releases"]}
         except (OSError, HTTPException, KeyError, TypeError, ValueError):
-            releases = []
             print("::warning::Release evidence unavailable. Withholding release statuses.")
         for run in run_ids:
             try:
-                runs[run] = get(f"{API}getpatched/platform/actions/runs/{run}")
-            except (OSError, HTTPException, ValueError):
+                runs[run] = build_run(run)
+            except (OSError, HTTPException, ValueError, TypeError, KeyError):
                 print(f"::warning::Verification run {run} unavailable")
-        for proof in releases:
-            try:
-                if proof["run"] in runs:
-                    scoped = verified_scope(proof, runs[proof["run"]])
-                    if scoped:
-                        catalogue[proof["source"], proof["target"]] = scoped
-            except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError):
-                print("::warning::Could not confirm historical release scope")
     now = datetime.now(timezone.utc)
     rows, changes = plan(issues.values(), links, catalogue, runs, now)
     managed = {name for name in LABELS if not name.startswith("type: ")}

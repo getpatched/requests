@@ -41,7 +41,8 @@ TARGET = "ubuntu-jammy-amd64"
 SHA = "a" * 40
 VERSION = "1.1.0+getpatched1"
 REPO = {"full_name": "getpatched/platform"}
-RUN = dict(id=45, event="workflow_dispatch", repository=REPO, head_repository=REPO,
+BUILD = dict(packageVersion=VERSION, binaryPackages=["libgit2-1.1","libgit2-dev"],targetCves=["CVE-2026-53584"])
+RUN = dict(id=45,head_sha=SHA,policySha256="b"*64,packages={"libgit2":{"targets":{TARGET:BUILD}}}, event="workflow_dispatch", repository=REPO, head_repository=REPO,
            path=".github/workflows/package-verification.yml", head_branch="main", status="completed",
            conclusion="success", display_title=f"Verify libgit2 on {TARGET} at {SHA}")
 
@@ -53,7 +54,7 @@ def issue(n=1, body=BODY, status="requested"):
 
 class Queue(unittest.TestCase):
     def setUp(self):
-        self.target = dict(version=VERSION, binaries=["libgit2-1.1","libgit2-dev"], advisoryPackages={"CVE-2026-53584":["libgit2-1.1","libgit2-dev"]},
+        self.target = dict(version=VERSION,platformCommit=SHA,policySha256="b"*64, binaries=["libgit2-1.1","libgit2-dev"], advisoryPackages={"CVE-2026-53584":["libgit2-1.1","libgit2-dev"]},
                            checked=NOW.isoformat(), commit=SHA, run=45, channel="public")
         self.link = dict(source="libgit2", target=TARGET, commit=SHA, run=45, version=VERSION,
                          body=q.fingerprint(issue()))
@@ -163,8 +164,11 @@ class Queue(unittest.TestCase):
     def test_interrupted_evidence_keeps_unrelated_requests(self):
         from http.client import IncompleteRead
         items = {1:issue(),2:issue(2,body=BODY.replace("libgit2","libxml2"))}
-        for responses in ([IncompleteRead(b""),RUN],[{"releases":[]},IncompleteRead(b"")]):
-            expected = "testing" if responses[-1] is RUN else "in progress"
+        raw = json.dumps({"packages":RUN["packages"]}).encode()
+        contents = dict(encoding="base64",content=q.base64.b64encode(raw))
+        for responses in ([IncompleteRead(b""),RUN,contents],[{"releases":[]},IncompleteRead(b"")],
+                          [{"releases":[]},RUN,IncompleteRead(b"")]):
+            expected = "testing" if responses[-1] is contents else "in progress"
             with patch.object(q,"all_issues",return_value=items), patch.object(q,"get",side_effect=[*responses,items[1],[],[]]), \
                     patch.object(Path,"read_text",return_value=json.dumps(self.links)), patch.object(Path,"mkdir"), patch.object(Path,"write_text") as write:
                 q.sync()
@@ -176,7 +180,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(q.fields(issue(body=BODY.replace("22.04","future")))["target"],"ubuntu-future-amd64")
 
     def test_only_the_requested_binary_on_this_target_can_be_available(self):
-        for name,expected in [("libgit2-1.1","available"),("libgit2-28","testing")]:
+        for name,expected in [("libgit2-1.1","available"),("libgit2-28","in progress")]:
             item = issue(body=BODY.replace("libgit2",name))
             self.link["body"] = q.fingerprint(item)
             self.assertEqual(self.plan(item)[0][0]["status"],expected)
@@ -185,8 +189,11 @@ class Queue(unittest.TestCase):
         proof = dict(self.target, binaries=["libpoppler97","libpoppler-glib-doc"],
                      advisoryPackages={"CVE-2025-52885":["libpoppler97"]})
         link = dict(self.link,source="poppler",target="ubuntu-focal-amd64")
-        run = dict(RUN, display_title=f"Verify poppler on ubuntu-focal-amd64 at {SHA}")
-        for package,cve,expected in [("libpoppler-glib-doc","CVE-2025-52885","testing"),
+        config = dict(packageVersion=VERSION,binaryPackages=proof["binaries"],targetCves=["CVE-2025-52885"],
+                      advisoryPackages=["libpoppler97"])
+        run = dict(RUN, display_title=f"Verify poppler on ubuntu-focal-amd64 at {SHA}",
+                   packages={"poppler":{"targets":{"ubuntu-focal-amd64":config}}})
+        for package,cve,expected in [("libpoppler-glib-doc","CVE-2025-52885","in progress"),
                                      ("libpoppler-glib-doc","","available"),
                                      ("libpoppler97","CVE-2025-52885","available"),
                                      ("poppler","CVE-2025-52885","available")]:
@@ -200,13 +207,20 @@ class Queue(unittest.TestCase):
         raw = json.dumps({"packages":{"libgit2":{"targets":{TARGET:old}}},"unrelated":True}).encode()
         proof = dict(self.target, source="libgit2", target=TARGET, platformCommit=SHA,
                      policySha256=q.hashlib.sha256(raw).hexdigest())
-        run = dict(RUN, head_sha=SHA)
-        with patch.object(q,"get",return_value=dict(encoding="base64",content=q.base64.b64encode(raw))):
-            scoped = q.verified_scope(proof,run)
-            self.assertEqual(scoped["advisoryPackages"],{cve:["libgit2-1.1"]})
-            self.assertIsNone(q.verified_scope(dict(proof,policySha256="b"*64),run))
-            self.assertIsNone(q.verified_scope(proof,dict(run,head_sha="b"*40)))
-            for channel in ("early","public"):
-                scoped.update(channel=channel,until=(NOW+timedelta(days=1)).isoformat())
-                self.assertEqual(q.progress(dict(package="libgit2-dev",cve=cve),self.link,
-                    {("libgit2",TARGET):scoped},run,NOW),"testing")
+        with patch.object(q,"get",side_effect=[RUN,dict(encoding="base64",content=q.base64.b64encode(raw))]):
+            run = q.build_run(45)
+        for channel in ("early","public"):
+            proof.update(channel=channel,until=(NOW+timedelta(days=1)).isoformat())
+            for name,expected in [("libgit2-dev","in progress"),("libgit2-1.1","available" if channel=="public" else "sponsor early access")]:
+                self.assertEqual(q.progress(dict(package=name,cve=cve),self.link,
+                    {("libgit2",TARGET):proof},run,NOW),expected)
+            for key,wrong in [("platformCommit","b"*40),("policySha256","f"*64)]:
+                self.assertEqual(q.progress(dict(package="libgit2-1.1",cve=cve),self.link,
+                    {("libgit2",TARGET):dict(proof,**{key:wrong})},run,NOW),"testing")
+
+    def test_testing_requires_correct_candidate(self):
+        for key,value in [("packageVersion","999+getpatched1"),("targetCves",[])]:
+            with patch.dict(BUILD,{key:value}):
+                row=self.plan()[0][0]
+                self.assertEqual(row["status"],"in progress")
+                self.assertNotIn("run",row)
