@@ -44,6 +44,10 @@ def cvss(vector):
     return math.ceil(round(min(10, base), 5) * 10) / 10
 
 
+def recent(date, now):
+    return 0 <= (now.astimezone(timezone.utc).date() - datetime.fromisoformat(date).date()).days < DAYS
+
+
 def advisories(path, now):
     with tarfile.open(path, "r|xz") as stream:
         for member in stream:
@@ -57,7 +61,8 @@ def advisories(path, now):
             if data.get("withdrawn") or member.name.split("/")[-1] != data["id"] + ".json":
                 continue
             published = datetime.fromisoformat(data["published"].replace("Z", "+00:00"))
-            if not timedelta() <= now - published <= timedelta(days=DAYS):
+            data["published"] = published.astimezone(timezone.utc).date().isoformat()
+            if published > now or not recent(data["published"], now):
                 continue
             scores = [cvss(s["score"]) for s in data.get("severity", []) if s["type"] == "CVSS_V3"]
             if max(scores, default=0) < 4:
@@ -294,7 +299,20 @@ def patch_from(record, cve, cache):
         return
     archive = obtain(parts[0], cache)
     with tarfile.open(archive) as tar:
-        files = {m.name.removeprefix("./"): m for m in tar if m.isfile() and m.size < 1024**2}
+        files = {}
+        for member in tar:
+            path = Path(member.name)
+            if path.name == "ubuntu.series" or ".." in path.parts or path.is_absolute():
+                return
+            if path.parent != Path("debian/patches") or path.name.lower() not in {
+                "series",
+                cve.lower() + ".patch",
+                cve.lower() + ".diff",
+            }:
+                continue
+            if not member.isfile() or member.size >= 1024**2 or str(path) in files:
+                return
+            files[str(path)] = member
         if "debian/patches/series" not in files:
             return
         series = tar.extractfile(files["debian/patches/series"]).read().decode().splitlines()
@@ -308,7 +326,24 @@ def patch_from(record, cve, cache):
         if not member:
             return
         patch = tar.extractfile(member).read()
-        if b"@@ " not in patch or b"GIT binary patch" in patch:
+        if (
+            b"@@ " not in patch
+            or b"GIT binary patch" in patch
+            or re.search(rb"^(?:rename|copy) (?:from|to) ", patch, re.MULTILINE)
+        ):
+            return
+        before = re.findall(rb"^--- ([^\t\r\n ]+)", patch, re.MULTILINE)
+        after = re.findall(rb"^\+\+\+ ([^\t\r\n ]+)", patch, re.MULTILINE)
+        if (
+            not before
+            or len(before) != len(after)
+            or any(
+                left != b"/dev/null"
+                and right != b"/dev/null"
+                and left.partition(b"/")[2] != right.partition(b"/")[2]
+                for left, right in zip(before, after)
+            )
+        ):
             return
         return patch, names[0], parts[0]
 
@@ -361,6 +396,13 @@ def applies(base, patch, cache):
                 "third_party",
                 "third-party",
                 "external",
+                "thirdparty",
+                "3rdparty",
+                "3rd-party",
+                "3rd_party",
+                "_vendor",
+                "bundled",
+                "deps",
                 "node_modules",
                 ".git",
                 "debian",

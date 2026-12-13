@@ -132,11 +132,7 @@ def validate(item, now):
         or not re.fullmatch(re.escape(cve) + r"\.(patch|diff)", item["patch"], re.IGNORECASE)
     ):
         raise ValueError("invalid candidate")
-    if not re.fullmatch(
-        r"\d{4}-\d{2}-\d{2}", item["date"]
-    ) or not timedelta() <= now - datetime.fromisoformat(item["date"]).replace(tzinfo=timezone.utc) <= timedelta(
-        days=ubuntu.DAYS
-    ):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", item["date"]) or not ubuntu.recent(item["date"], now):
         raise ValueError("invalid advisory date")
     if (
         type(item["reach"]) != int

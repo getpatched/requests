@@ -196,10 +196,39 @@ class Refill(unittest.TestCase):
                 ):
                     self.assertEqual(bool(u.ranked([row], dict(focal=src, jammy=donor))[0]), ok)
 
+    def test_utc_window(self):
+        now = datetime.fromisoformat("2026-12-13T15:13:00+00:00")
+        self.assertFalse(u.recent("2026-09-14", now))
+        self.assertTrue(u.recent("2026-09-15", now))
+        self.assertFalse(u.recent("2026-12-14", now))
+
     def test_patch_must_be_active_single_and_named(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "changes.tar"
             name = "CVE-2026-1234.patch"
+            diff = "--- a/foo.c\n+++ b/foo.c\n@@ -1 +1 @@\n-a\n+b\n"
+            for change in ("override", "symlink", "rename", "copy", "moved"):
+                with tarfile.open(path, "w") as archive:
+                    content = diff
+                    if change in {"rename", "copy"}:
+                        content = f"{change} from vendor/a\n{change} to b\n" + diff
+                    if change == "moved":
+                        content = diff.replace("a/foo.c", "a/vendor/foo.c")
+                    for part, body in (("series", name), (name, content)):
+                        info = tarfile.TarInfo("debian/patches/" + part)
+                        info.size = len(body)
+                        archive.addfile(info, io.BytesIO(body.encode()))
+                    if change in {"override", "symlink"}:
+                        info = tarfile.TarInfo("./debian/patches/ubuntu.series")
+                        if change == "symlink":
+                            info.type = tarfile.SYMTYPE
+                            info.linkname = "other"
+                        archive.addfile(info)
+                with (
+                    patch.object(u, "assets", return_value=[("test.debian.tar.xz", "url", 12, "")]),
+                    patch.object(u, "obtain", return_value=path),
+                ):
+                    self.assertIsNone(u.patch_from({}, "CVE-2026-1234", None))
             for series, ok in [
                 (name, True),
                 ("# " + name, False),
@@ -208,7 +237,7 @@ class Refill(unittest.TestCase):
                 (name + "1", False),
             ]:
                 with tarfile.open(path, "w") as archive:
-                    for part, body in (("series", series), (name, "@@ -1 +1 @@\n-a\n+b\n")):
+                    for part, body in (("series", series), (name, diff)):
                         info = tarfile.TarInfo("debian/patches/" + part)
                         info.size = len(body)
                         archive.addfile(info, io.BytesIO(body.encode()))
