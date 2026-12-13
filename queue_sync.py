@@ -13,6 +13,7 @@ from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 REPO = "getpatched/requests"
 API = "https://api.github.com/repos/"
+PUBLIC_REPOS = "https://api.github.com/orgs/getpatched/repos?type=public&sort=created&direction=asc&per_page=100&page="
 LABELS = json.loads(Path("labels.json").read_text())
 ALIASES = {"ubuntu": {"16.04": "xenial", "18.04": "bionic", "20.04": "focal", "22.04": "jammy", "24.04": "noble", "26.04": "resolute"},
            "debian": {"9": "stretch", "10": "buster", "11": "bullseye", "12": "bookworm", "13": "trixie"}}
@@ -31,7 +32,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def get(url, method="GET", data=None):
     headers = {"User-Agent": "GetPatched-Community", "Accept": "application/json", "Content-Type": "application/json"}
-    if url.startswith(API):
+    if url.startswith(API) or (url.startswith(PUBLIC_REPOS) and url[len(PUBLIC_REPOS):].isdigit()):
         headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
     request = Request(url, method=method, headers=headers,
                       data=None if data is None else json.dumps(data).encode())
