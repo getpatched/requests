@@ -1,5 +1,7 @@
 # GetPatched community requests
 
+Maintainers can [start a request goal](GOAL.md) with one GitHub issue URL. The read-only helper validates the form and prints a prompt. It never dispatches work or publishes a package.
+
 [Request a package](https://github.com/getpatched/requests/issues/new?template=package.yml) · [Request a public CVE fix](https://github.com/getpatched/requests/issues/new?template=patch.yml) · [Request another target](https://github.com/getpatched/requests/issues/new?template=target.yml)
 
 Search [existing requests](https://github.com/getpatched/requests/issues) first. Add a 👍 reaction to the original issue to vote and use **Subscribe** for updates. Please submit one package, distribution release and architecture per issue. Include the installed version and a public advisory when available. Run `dpkg --print-architecture` to check your architecture. Votes inform priorities but cannot guarantee support.
