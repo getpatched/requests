@@ -19,6 +19,8 @@ def prepare(url, fetch=github):
     if (issue["number"] != int(match[1]) or issue["html_url"] != url
             or "pull_request" in issue or issue["state"] != "open"):
         raise ValueError("Expected the original open request")
+    if any(label["name"] in ("status: declined", "status: superseded") for label in issue["labels"]):
+        raise ValueError("This request was declined or superseded")
     data = fields(issue)
     if not data:
         raise ValueError("Incomplete or ambiguous form. Triage the request before starting.")

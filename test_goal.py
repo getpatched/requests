@@ -16,6 +16,9 @@ class RequestGoal(unittest.TestCase):
             self.assertIn(item, prompt)
         self.assertNotIn("Never copy", prompt)
         self.assertNotIn("<script>", prompt)
+        for status in ("declined", "superseded"):
+            with self.assertRaises(ValueError):
+                prepare(self.url, lambda _: dict(record, labels=issue(status=status)["labels"]))
         for url in (self.url + "?other", self.url + "/comments", self.url.replace("requests", "platform"),
                     self.url.replace("/42", "/0"), "http://" + self.url):
             with self.assertRaises(ValueError):
