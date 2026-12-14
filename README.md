@@ -12,6 +12,11 @@ Report package bugs in the relevant [package repository](https://github.com/orgs
 
 ## Automatic backport requests
 
+For existing recipes, check [Platform maintenance issues](https://github.com/getpatched/platform/issues?q=is%3Aissue+%22Maintenance%22+in%3Atitle)
+before proposing duplicate work. The [daily maintenance workflow](https://github.com/getpatched/platform/blob/main/docs/maintenance.md)
+tracks upstream and vendor changes separately. Those issues have no request form,
+do not consume community slots and cannot establish verified availability.
+
 [Maintain ten open requests](https://github.com/getpatched/requests/actions/workflows/refill.yml) is scheduled hourly at minute 13 UTC. Manual runs preview by default. Choose **create** on main to fill the gap up to ten. Every open issue counts, including incomplete requests. Pull requests and closed issues do not count. At ten or more the workflow skips discovery and leaves all issues open.
 
 The job excludes packages named in open forms and CVEs mentioned in open or closed issues. It takes at most one candidate per source and CVE and rechecks capacity before every submission. GitHub lists and creates issues in separate calls. A simultaneous community submission or a delayed listing can temporarily push the total above ten. The workflow never closes a request to meet its target.
