@@ -48,6 +48,8 @@ Never publish private material. Never message third parties without authorizatio
 
 ## 3. Prove the result and stop unproductive retries
 
+Follow the [scanner assessment procedure](https://github.com/getpatched/platform/blob/main/docs/scanner-assessments.md) after exact installed verification. Record each discrepancy by binary, CVE and evidence digest. Keep unexplained findings on hold. Require a reviewed decision, signed OpenVEX and exact binary identity before release. A statement alone does not establish availability or release authority.
+
 Follow [testing](https://github.com/getpatched/docs/blob/main/guides/testing.md)
 and [independent verification](https://github.com/getpatched/platform/blob/main/docs/independent-verification.md).
 Enroll missing targets through separate reviewed policy changes with the full
